@@ -12,13 +12,13 @@
 
 #define PIN_LED_CALIBRATING GPIO_NUM_4
 #define PIN_LED_READY       GPIO_NUM_2
-#define PIN_BUTTON_SCAN     GPIO_NUM_32  // external pull-up; reads 0 while pressed
+#define PIN_BUTTON_SCAN     GPIO_NUM_32            // external pull-up; reads 0 while pressed
 
-#define SEND_EVERY  4   // samples (25 Hz at the IMU's 100 Hz)
-#define PRINT_EVERY 10  // samples (10 Hz)
+#define SEND_EVERY  4                              // samples (25 Hz at the IMU's 100 Hz)
+#define PRINT_EVERY 10                             // samples (10 Hz)
 
-#define LIDAR_MIN_AMPLITUDE 100    // TF-Luna: weaker returns are unreliable
-#define LIDAR_BAD_AMPLITUDE 65535  // TF-Luna: overexposed
+#define LIDAR_MIN_AMPLITUDE 100                    // TF-Luna: weaker returns are unreliable
+#define LIDAR_BAD_AMPLITUDE 65535                  // TF-Luna: overexposed
 
 #define MESSAGE_FORMAT "%.4f %.4f %.4f %.4f %.2f"  // qw qx qy qz distance (m; 0 = no reading), parsed by web/script.js
 
@@ -32,29 +32,31 @@ void app_main(void)
 {
 	gpio_config_t led_cfg = {
 		.pin_bit_mask = (1ULL << PIN_LED_CALIBRATING) | (1ULL << PIN_LED_READY),
-		.mode = GPIO_MODE_OUTPUT,
+		.mode         = GPIO_MODE_OUTPUT,
 	};
+
 	gpio_config(&led_cfg);
 	show_ready(false);
 
 	gpio_config_t button_cfg = {
 		.pin_bit_mask = 1ULL << PIN_BUTTON_SCAN,
-		.mode = GPIO_MODE_INPUT,
+		.mode         = GPIO_MODE_INPUT,
 	};
+
 	gpio_config(&button_cfg);
 
-	web_init();
-	lidar_init();
-	imu_init();
+	WEB_Init();
+	LIDAR_Init();
+	IMU_Init();
 
-	imu_calibrate_at_rest();
+	IMU_CalibrateAtRest();
 	show_ready(true);
 
 	for (int sample_number = 1; ; sample_number++) {
-		quat_t q = imu_wait_for_orientation();
+		quat_t q = IMU_WaitForOrientation();
 		bool scan_button_held = gpio_get_level(PIN_BUTTON_SCAN) == 0;
 
-		lidar_data_t lidar = lidar_read();
+		lidar_data_t lidar = LIDAR_Read();
 		bool lidar_valid = lidar.distance_cm > 0 && lidar.amplitude >= LIDAR_MIN_AMPLITUDE && lidar.amplitude != LIDAR_BAD_AMPLITUDE;
 		float distance_m = (scan_button_held && lidar_valid) ? lidar.distance_cm / 100.0f : 0;
 
@@ -64,7 +66,7 @@ void app_main(void)
 		if (time_to_send) {
 			char message[64];
 			snprintf(message, sizeof(message), MESSAGE_FORMAT, q.w, q.x, q.y, q.z, distance_m);
-			web_broadcast_text(message);
+			WEB_BroadcastText(message);
 		}
 
 		if (time_to_print) {

@@ -12,10 +12,10 @@
 #include "driver/i2c_master.h"
 #include "driver/gpio.h"
 
-#define PIN_SDA        GPIO_NUM_21
-#define PIN_SCL        GPIO_NUM_22
-#define PIN_INT        GPIO_NUM_18
-#define PIN_RESET      GPIO_NUM_19
+#define PIN_SDA   GPIO_NUM_21
+#define PIN_SCL   GPIO_NUM_22
+#define PIN_INT   GPIO_NUM_18
+#define PIN_RESET GPIO_NUM_19
 
 #define I2C_ADDRESS    0x4A
 #define I2C_SPEED_HZ   100000
@@ -50,7 +50,7 @@ static i2c_master_dev_handle_t device;
 static bool reset_done;
 
 static quat_t device_to_world;
-static bool orientation_updated;
+static bool   orientation_updated;
 static quat_t world_to_level = { 1, 0, 0, 0 };
 
 static quat_t quat_multiply(quat_t a, quat_t b);
@@ -68,7 +68,7 @@ static quat_t wait_for_device_to_world(void);
  *   Public API
  */
 
-void imu_init(void)
+void IMU_Init(void)
 {
 	setup_gpio();
 	setup_i2c();
@@ -84,7 +84,7 @@ void imu_init(void)
 	enable_report(REPORT_GAME_ROTATION, REPORT_INTERVAL_US);
 }
 
-void imu_calibrate_at_rest(void)
+void IMU_CalibrateAtRest(void)
 {
 	for (int i = 0; i < SETTLE_SAMPLES; i++) {
 		wait_for_device_to_world();
@@ -94,7 +94,6 @@ void imu_calibrate_at_rest(void)
 	for (int i = 0; i < CALIBRATION_SAMPLES; i++) {
 		quat_t sample = wait_for_device_to_world();
 
-		// q and -q are the same rotation, so flip any sample that would cancel out the sum
 		float alignment = sum.w * sample.w + sum.x * sample.x + sum.y * sample.y + sum.z * sample.z;
 		float aligned_sign = (alignment < 0) ? -1.0f : 1.0f;
 		sum.w += aligned_sign * sample.w;
@@ -106,10 +105,15 @@ void imu_calibrate_at_rest(void)
 	float heading_x = sum.w * sum.w + sum.x * sum.x - sum.y * sum.y - sum.z * sum.z;
 	float heading_y = 2.0f * (sum.w * sum.z + sum.x * sum.y);
 	float half_heading_angle = 0.5f * atan2f(heading_y, heading_x);
-	world_to_level = (quat_t){ cosf(half_heading_angle), 0, 0, -sinf(half_heading_angle) };
+
+	world_to_level = (quat_t){
+		cosf(half_heading_angle),
+		0, 0,
+		-sinf(half_heading_angle)
+	};
 }
 
-quat_t imu_wait_for_orientation(void)
+quat_t IMU_WaitForOrientation(void)
 {
 	return quat_multiply(world_to_level, wait_for_device_to_world());
 }
@@ -173,15 +177,18 @@ static void receive_packet(void)
 	static uint8_t packet[SHTP_MAX_PACKET];
 
 	bool header_received = i2c_master_receive(device, packet, SHTP_HEADER_SIZE, I2C_TIMEOUT_MS) == ESP_OK;
-	if (!header_received) { return; }
+	if (!header_received)
+		return;
 
 	int full_length = (packet[0] | (packet[1] << 8)) & 0x7FFF;
 	bool packet_is_empty = full_length <= SHTP_HEADER_SIZE;
-	if (packet_is_empty) { return; }
+	if (packet_is_empty)
+		return;
 
 	int length = (full_length > SHTP_MAX_PACKET) ? SHTP_MAX_PACKET : full_length;
 	bool packet_received = i2c_master_receive(device, packet, length, I2C_TIMEOUT_MS) == ESP_OK;
-	if (!packet_received) { return; }
+	if (!packet_received)
+		return;
 
 	uint8_t channel = packet[2];
 	const uint8_t *payload = &packet[SHTP_HEADER_SIZE];
@@ -192,7 +199,8 @@ static void receive_packet(void)
 
 	if (has_sensor_reports) {
 		parse_reports(payload, payload_length);
-	} else if (has_reset_notice) {
+	}
+	else if (has_reset_notice) {
 		reset_done = true;
 	}
 }
@@ -201,7 +209,8 @@ static void receive_or_wait(void)
 {
 	if (packet_pending()) {
 		receive_packet();
-	} else {
+	}
+	else {
 		vTaskDelay(1);
 	}
 }
@@ -230,45 +239,52 @@ static void setup_gpio(void)
 {
 	gpio_config_t reset_cfg = {
 		.pin_bit_mask = 1ULL << PIN_RESET,
-		.mode = GPIO_MODE_OUTPUT,
+		.mode         = GPIO_MODE_OUTPUT,
 	};
+
 	gpio_config(&reset_cfg);
 
 	gpio_config_t int_cfg = {
 		.pin_bit_mask = 1ULL << PIN_INT,
-		.mode = GPIO_MODE_INPUT,
-		.pull_up_en = GPIO_PULLUP_ENABLE,
+		.mode         = GPIO_MODE_INPUT,
+		.pull_up_en   = GPIO_PULLUP_ENABLE,
 	};
+
 	gpio_config(&int_cfg);
 }
 
 static void setup_i2c(void)
 {
 	i2c_master_bus_config_t bus_cfg = {
-		.i2c_port = I2C_NUM_0,
-		.sda_io_num = PIN_SDA,
-		.scl_io_num = PIN_SCL,
-		.clk_source = I2C_CLK_SRC_DEFAULT,
-		.glitch_ignore_cnt = 7,
+		.i2c_port                     = I2C_NUM_0,
+		.sda_io_num                   = PIN_SDA,
+		.scl_io_num                   = PIN_SCL,
+		.clk_source                   = I2C_CLK_SRC_DEFAULT,
+		.glitch_ignore_cnt            = 7,
 		.flags.enable_internal_pullup = true,
 	};
 	i2c_master_bus_handle_t bus;
+
 	ESP_ERROR_CHECK(i2c_new_master_bus(&bus_cfg, &bus));
 
 	i2c_device_config_t dev_cfg = {
 		.dev_addr_length = I2C_ADDR_BIT_LEN_7,
-		.device_address = I2C_ADDRESS,
-		.scl_speed_hz = I2C_SPEED_HZ,
-		.scl_wait_us = I2C_STRETCH_US,
+		.device_address  = I2C_ADDRESS,
+		.scl_speed_hz    = I2C_SPEED_HZ,
+		.scl_wait_us     = I2C_STRETCH_US,
 	};
+
 	ESP_ERROR_CHECK(i2c_master_bus_add_device(bus, &dev_cfg, &device));
 }
 
 static quat_t wait_for_device_to_world(void)
 {
 	orientation_updated = false;
+
 	while (!orientation_updated) {
 		receive_or_wait();
 	}
+
 	return device_to_world;
 }
+

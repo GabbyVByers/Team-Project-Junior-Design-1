@@ -28,7 +28,7 @@ static void receive_byte(uint8_t byte);
  *   Public API
  */
 
-void lidar_init(void)
+void LIDAR_Init(void)
 {
 	uart_config_t cfg = {
 		.baud_rate  = BAUD_RATE,
@@ -38,12 +38,13 @@ void lidar_init(void)
 		.flow_ctrl  = UART_HW_FLOWCTRL_DISABLE,
 		.source_clk = UART_SCLK_DEFAULT,
 	};
+
 	ESP_ERROR_CHECK(uart_driver_install(LIDAR_UART, RX_BUFFER_SIZE, 0, 0, NULL, 0));
 	ESP_ERROR_CHECK(uart_param_config(LIDAR_UART, &cfg));
 	ESP_ERROR_CHECK(uart_set_pin(LIDAR_UART, PIN_TX, PIN_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
 }
 
-lidar_data_t lidar_read(void)
+lidar_data_t LIDAR_Read(void)
 {
 	uint8_t chunk[64];
 	int count;
@@ -51,6 +52,7 @@ lidar_data_t lidar_read(void)
 	while ((count = uart_read_bytes(LIDAR_UART, chunk, sizeof(chunk), 0)) > 0) {
 		for (int i = 0; i < count; i++) { receive_byte(chunk[i]); }
 	}
+
 	return latest_reading;
 }
 
@@ -61,10 +63,13 @@ lidar_data_t lidar_read(void)
 static void parse_frame(void)
 {
 	uint8_t checksum = 0;
-	for (int i = 0; i < FRAME_SIZE - 1; i++) { checksum += frame[i]; }
+	for (int i = 0; i < FRAME_SIZE - 1; i++) {
+		checksum += frame[i];
+	}
 
 	bool checksum_matches = checksum == frame[FRAME_SIZE - 1];
-	if (!checksum_matches) { return; }
+	if (!checksum_matches)
+		return;
 
 	latest_reading.distance_cm = frame[2] | (frame[3] << 8);
 	latest_reading.amplitude   = frame[4] | (frame[5] << 8);
@@ -88,3 +93,4 @@ static void receive_byte(uint8_t byte)
 		frame_bytes_received = 0;
 	}
 }
+

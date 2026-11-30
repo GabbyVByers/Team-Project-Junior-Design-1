@@ -29,7 +29,7 @@ static void      send_to_clients_and_free(void *text);
  *   Public API
  */
 
-void web_init(void)
+void WEB_Init(void)
 {
 	wifi_init();
 
@@ -43,17 +43,20 @@ void web_init(void)
 		.handler      = receive_and_ignore_frame,
 		.is_websocket = true,
 	};
+
 	ESP_ERROR_CHECK(httpd_register_uri_handler(server, &ws_uri));
 }
 
-void web_broadcast_text(const char *text)
+void WEB_BroadcastText(const char *text)
 {
 	char *text_copy = strdup(text);
 	bool out_of_memory = text_copy == NULL;
-	if (out_of_memory) { return; }
+	if (out_of_memory)
+		return;
 
 	bool send_is_queued = httpd_queue_work(server, send_to_clients_and_free, text_copy) == ESP_OK;
-	if (!send_is_queued) { free(text_copy); }
+	if (!send_is_queued)
+		free(text_copy);
 }
 
 /*
@@ -68,7 +71,8 @@ static void on_network_event(void *arg, esp_event_base_t base, int32_t id, void 
 
 	if (wifi_started || wifi_disconnected) {
 		esp_wifi_connect();
-	} else if (ip_assigned) {
+	}
+	else if (ip_assigned) {
 		ip_event_got_ip_t *event = data;
 		printf("WiFi connected - IP: " IPSTR "\n", IP2STR(&event->ip_info.ip));
 	}
@@ -82,8 +86,8 @@ static void wifi_init(void)
 		ESP_ERROR_CHECK(nvs_flash_erase());
 		nvs_status = nvs_flash_init();
 	}
-	ESP_ERROR_CHECK(nvs_status);
 
+	ESP_ERROR_CHECK(nvs_status);
 	ESP_ERROR_CHECK(esp_netif_init());
 	ESP_ERROR_CHECK(esp_event_loop_create_default());
 	esp_netif_create_default_wifi_sta();
@@ -96,6 +100,7 @@ static void wifi_init(void)
 	wifi_config_t wifi_cfg = {
 		.sta = { .ssid = WIFI_SSID, .password = WIFI_PASSWORD },
 	};
+
 	ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
 	ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_cfg));
 	ESP_ERROR_CHECK(esp_wifi_start());
@@ -103,7 +108,7 @@ static void wifi_init(void)
 
 static esp_err_t receive_and_ignore_frame(httpd_req_t *request)
 {
-	uint8_t ignored_data[32];
+	uint8_t ignored_data[32] = {};
 	httpd_ws_frame_t ignored_frame = { .payload = ignored_data };
 	return httpd_ws_recv_frame(request, &ignored_frame, sizeof(ignored_data));
 }
@@ -130,3 +135,4 @@ static void send_to_clients_and_free(void *text)
 
 	free(text);
 }
+
