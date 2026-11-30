@@ -136,11 +136,68 @@ canvas.addEventListener("wheel", (e) => {
 	draw();
 }, { passive: false });
 
+// Point clouds are saved as plain CSV: one "x,y,z" line per dot, in meters, with no header
+async function savePoints() {
+	const blob = new Blob(points.map(p => p.map(n => n.toFixed(4)).join(",") + "\n"), { type: "text/csv" });
+
+	// Browsers that can't ask where to save (e.g. Firefox) download the file instead
+	if (!window.showSaveFilePicker) {
+		const link = document.createElement("a");
+		link.href = URL.createObjectURL(blob);
+		link.download = "points.csv";
+		link.click();
+		setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+		return;
+	}
+
+	try {
+		const file = await window.showSaveFilePicker({
+			suggestedName: "points.csv",
+			types: [{ description: "CSV file", accept: { "text/csv": [".csv"] } }],
+		});
+		const writer = await file.createWritable();
+		await writer.write(blob);
+		await writer.close();
+	} catch (e) {
+		if (e.name !== "AbortError") alert(`Couldn't save the file: ${e.message}`);  // AbortError = canceled
+	}
+}
+
+// Replaces the current dots, but only once the whole file has been read and checked
+async function loadPoints(file) {
+	try {
+		const lines = (await file.text()).split(/\r?\n/).filter(line => line.trim() !== "");
+		points = lines.map((line, i) => {
+			const cells = line.split(",");
+			const point = cells.map(Number);
+			if (point.length !== 3 || cells.some(c => c.trim() === "") || !point.every(Number.isFinite)) {
+				throw new Error(`"${line.slice(0, 40)}" (point ${i + 1}) isn't in x,y,z format`);
+			}
+			return point;
+		});
+		draw();
+	} catch (e) {
+		alert(`Couldn't load the file: ${e.message}`);
+	}
+}
+
+const fileInput = document.getElementById("file");
+document.getElementById("save").onclick = savePoints;
+document.getElementById("load").onclick = () => {
+	fileInput.value = "";  // so choosing the same file again still counts as a change
+	fileInput.click();
+};
+fileInput.onchange = () => { if (fileInput.files.length > 0) loadPoints(fileInput.files[0]); };
+
 const ws = new WebSocket(`ws://${ESP32_IP}/ws`);
-ws.onopen    = () => status.textContent = "Connected";
+let connected = false;
+ws.onopen    = () => {
+	connected = true;
+	status.textContent = "Connected";
+};
 ws.onclose   = () => {
 	status.textContent = "Disconnected - refresh to retry";
-	points = [];
+	if (connected) points = [];  // if it never connected, keep any dots loaded from a file
 	draw();
 };
 ws.onmessage = (e) => {

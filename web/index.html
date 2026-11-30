@@ -9,11 +9,17 @@
 	<style>
 		body { margin: 0; overflow: hidden; font-family: sans-serif; }
 		#status { position: absolute; top: 8px; left: 8px; color: gray; }
+		#buttons { position: absolute; bottom: 8px; left: 8px; }
 	</style>
 </head>
 <body>
 	<canvas id="view"></canvas>
 	<div id="status">Connecting...</div>
+	<div id="buttons">
+		<button id="save">Save</button>
+		<button id="load">Load</button>
+		<input id="file" type="file" accept=".csv" hidden>
+	</div>
 	<script src="script.js"></script>
 </body>
 </html>
