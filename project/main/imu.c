@@ -41,15 +41,17 @@
 #define SIZE_GAME_ROTATION 12
 #define SIZE_TIMESTAMP     5
 
+#define Q14_SCALE 16384.0f  // Q14: signed 16-bit fixed point with 14 fraction bits
+
 #define SETTLE_SAMPLES      100  // 1 s; let the sensor fusion converge before calibrating
 #define CALIBRATION_SAMPLES 200  // 2 s; device at rest, averaged into the baseline
 
 static i2c_master_dev_handle_t device;
 static bool reset_done;
 
-static quat_t orientation;       // latest reading, device -> world (gravity-aligned, no magnetometer)
+static quat_t device_to_world;
 static bool orientation_updated;
-static quat_t heading_inverse = { 1, 0, 0, 0 };  // turns the world frame into the level frame
+static quat_t world_to_level = { 1, 0, 0, 0 };
 
 static quat_t quat_multiply(quat_t a, quat_t b);
 static bool   packet_pending(void);
@@ -60,7 +62,7 @@ static void   receive_or_wait(void);
 static void   enable_report(uint8_t report_id, uint32_t interval_us);
 static void   setup_gpio(void);
 static void   setup_i2c(void);
-static quat_t next_orientation(void);
+static quat_t wait_for_device_to_world(void);
 
 /*
  *   Public API
@@ -82,35 +84,34 @@ void imu_init(void)
 	enable_report(REPORT_GAME_ROTATION, REPORT_INTERVAL_US);
 }
 
-void imu_calibrate(void)
+void imu_calibrate_at_rest(void)
 {
 	for (int i = 0; i < SETTLE_SAMPLES; i++) {
-		next_orientation();
+		wait_for_device_to_world();
 	}
 
-	// Average the orientation at rest (only its direction matters, so there's no need to normalize)
 	quat_t sum = { 0 };
 	for (int i = 0; i < CALIBRATION_SAMPLES; i++) {
-		quat_t q = next_orientation();
+		quat_t sample = wait_for_device_to_world();
 
-		// q and -q are the same rotation; flip to agree with the running sum before adding
-		float sign = (sum.w * q.w + sum.x * q.x + sum.y * q.y + sum.z * q.z < 0) ? -1.0f : 1.0f;
-		sum.w += sign * q.w;
-		sum.x += sign * q.x;
-		sum.y += sign * q.y;
-		sum.z += sign * q.z;
+		// q and -q are the same rotation, so flip any sample that would cancel out the sum
+		float alignment = sum.w * sample.w + sum.x * sample.x + sum.y * sample.y + sum.z * sample.z;
+		float aligned_sign = (alignment < 0) ? -1.0f : 1.0f;
+		sum.w += aligned_sign * sample.w;
+		sum.x += aligned_sign * sample.x;
+		sum.y += aligned_sign * sample.y;
+		sum.z += aligned_sign * sample.z;
 	}
 
-	// The world frame's heading is arbitrary; remove the device's heading at calibration
-	// (yaw about the vertical z axis) so the level frame's x starts along the device's x
-	float yaw = atan2f(2.0f * (sum.w * sum.z + sum.x * sum.y),
-		sum.w * sum.w + sum.x * sum.x - sum.y * sum.y - sum.z * sum.z);
-	heading_inverse = (quat_t){ cosf(0.5f * yaw), 0, 0, -sinf(0.5f * yaw) };
+	float heading_x = sum.w * sum.w + sum.x * sum.x - sum.y * sum.y - sum.z * sum.z;
+	float heading_y = 2.0f * (sum.w * sum.z + sum.x * sum.y);
+	float half_heading_angle = 0.5f * atan2f(heading_y, heading_x);
+	world_to_level = (quat_t){ cosf(half_heading_angle), 0, 0, -sinf(half_heading_angle) };
 }
 
-quat_t imu_read(void)
+quat_t imu_wait_for_orientation(void)
 {
-	return quat_multiply(heading_inverse, next_orientation());
+	return quat_multiply(world_to_level, wait_for_device_to_world());
 }
 
 /*
@@ -132,34 +133,34 @@ static bool packet_pending(void)
 	return gpio_get_level(PIN_INT) == 0;
 }
 
-// Q14: signed 16-bit fixed point with 14 fraction bits
 static float read_q14(const uint8_t *bytes)
 {
 	int16_t raw = (int16_t)(bytes[0] | (bytes[1] << 8));
-	return raw / 16384.0f;
+	return raw / Q14_SCALE;
 }
 
 static void parse_reports(const uint8_t *data, int length)
 {
-	int i = 0;
-	while (i < length) {
-		const uint8_t *report = &data[i];
+	int offset = 0;
+	while (offset < length) {
+		const uint8_t *report = &data[offset];
+		bool game_rotation_is_cut_off = offset + SIZE_GAME_ROTATION > length;
 
 		switch (report[0]) {
 		case REPORT_BASE_TIMESTAMP:
 		case REPORT_TIMESTAMP_REBASE:
-			i += SIZE_TIMESTAMP;
+			offset += SIZE_TIMESTAMP;
 			break;
 		case REPORT_GAME_ROTATION:
-			if (i + SIZE_GAME_ROTATION > length) { return; }
-			orientation = (quat_t){
+			if (game_rotation_is_cut_off) { return; }
+			device_to_world = (quat_t){
 				.x = read_q14(&report[4]),
 				.y = read_q14(&report[6]),
 				.z = read_q14(&report[8]),
 				.w = read_q14(&report[10]),
 			};
 			orientation_updated = true;
-			i += SIZE_GAME_ROTATION;
+			offset += SIZE_GAME_ROTATION;
 			break;
 		default:
 			return;
@@ -171,21 +172,27 @@ static void receive_packet(void)
 {
 	static uint8_t packet[SHTP_MAX_PACKET];
 
-	if (i2c_master_receive(device, packet, SHTP_HEADER_SIZE, I2C_TIMEOUT_MS) != ESP_OK) { return; }
+	bool header_received = i2c_master_receive(device, packet, SHTP_HEADER_SIZE, I2C_TIMEOUT_MS) == ESP_OK;
+	if (!header_received) { return; }
 
-	int length = (packet[0] | (packet[1] << 8)) & 0x7FFF;
-	if (length <= SHTP_HEADER_SIZE) { return; }
-	if (length > SHTP_MAX_PACKET) { length = SHTP_MAX_PACKET; }
+	int full_length = (packet[0] | (packet[1] << 8)) & 0x7FFF;
+	bool packet_is_empty = full_length <= SHTP_HEADER_SIZE;
+	if (packet_is_empty) { return; }
 
-	if (i2c_master_receive(device, packet, length, I2C_TIMEOUT_MS) != ESP_OK) { return; }
+	int length = (full_length > SHTP_MAX_PACKET) ? SHTP_MAX_PACKET : full_length;
+	bool packet_received = i2c_master_receive(device, packet, length, I2C_TIMEOUT_MS) == ESP_OK;
+	if (!packet_received) { return; }
 
 	uint8_t channel = packet[2];
 	const uint8_t *payload = &packet[SHTP_HEADER_SIZE];
 	int payload_length = length - SHTP_HEADER_SIZE;
 
-	if (channel == CHANNEL_REPORTS) {
+	bool has_sensor_reports = channel == CHANNEL_REPORTS;
+	bool has_reset_notice   = channel == CHANNEL_EXECUTABLE && payload[0] == EXEC_RESET_DONE;
+
+	if (has_sensor_reports) {
 		parse_reports(payload, payload_length);
-	} else if (channel == CHANNEL_EXECUTABLE && payload[0] == EXEC_RESET_DONE) {
+	} else if (has_reset_notice) {
 		reset_done = true;
 	}
 }
@@ -257,12 +264,11 @@ static void setup_i2c(void)
 	ESP_ERROR_CHECK(i2c_master_bus_add_device(bus, &dev_cfg, &device));
 }
 
-// Blocks until the sensor sends a new orientation
-static quat_t next_orientation(void)
+static quat_t wait_for_device_to_world(void)
 {
 	orientation_updated = false;
 	while (!orientation_updated) {
 		receive_or_wait();
 	}
-	return orientation;
+	return device_to_world;
 }

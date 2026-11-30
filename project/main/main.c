@@ -20,6 +20,8 @@
 #define LIDAR_MIN_AMPLITUDE 100    // TF-Luna: weaker returns are unreliable
 #define LIDAR_BAD_AMPLITUDE 65535  // TF-Luna: overexposed
 
+#define MESSAGE_FORMAT "%.4f %.4f %.4f %.4f %.2f"  // qw qx qy qz distance (m; 0 = no reading), parsed by web/script.js
+
 static void show_ready(bool ready)
 {
 	gpio_set_level(PIN_LED_CALIBRATING, !ready);
@@ -45,27 +47,28 @@ void app_main(void)
 	lidar_init();
 	imu_init();
 
-	imu_calibrate();
+	imu_calibrate_at_rest();
 	show_ready(true);
 
-	for (int n = 1; ; n++) {
-		quat_t q = imu_read();
+	for (int sample_number = 1; ; sample_number++) {
+		quat_t q = imu_wait_for_orientation();
+		bool scan_button_held = gpio_get_level(PIN_BUTTON_SCAN) == 0;
 
-		// Only scan while the button is held, but always read the lidar so old readings can't build up
-		bool scanning = gpio_get_level(PIN_BUTTON_SCAN) == 0;
 		lidar_data_t lidar = lidar_read();
 		bool lidar_valid = lidar.distance_cm > 0 && lidar.amplitude >= LIDAR_MIN_AMPLITUDE && lidar.amplitude != LIDAR_BAD_AMPLITUDE;
-		float distance = (scanning && lidar_valid) ? lidar.distance_cm / 100.0f : 0;  // m; 0 = not scanning or no valid reading
+		float distance_m = (scan_button_held && lidar_valid) ? lidar.distance_cm / 100.0f : 0;
 
-		if (n % SEND_EVERY == 0) {
-			// "qw qx qy qz d", parsed by web/script.js
-			char text[64];
-			snprintf(text, sizeof(text), "%.4f %.4f %.4f %.4f %.2f", q.w, q.x, q.y, q.z, distance);
-			web_broadcast(text);
+		bool time_to_send  = (sample_number % SEND_EVERY) == 0;
+		bool time_to_print = (sample_number % PRINT_EVERY) == 0;
+
+		if (time_to_send) {
+			char message[64];
+			snprintf(message, sizeof(message), MESSAGE_FORMAT, q.w, q.x, q.y, q.z, distance_m);
+			web_broadcast_text(message);
 		}
 
-		if (n % PRINT_EVERY == 0) {
-			printf("Quat: w=%.4f x=%.4f y=%.4f z=%.4f | Dist: %.2f m\n", q.w, q.x, q.y, q.z, distance);
+		if (time_to_print) {
+			printf("Quat: w=%.4f x=%.4f y=%.4f z=%.4f | Dist: %.2f m\n", q.w, q.x, q.y, q.z, distance_m);
 		}
 	}
 }

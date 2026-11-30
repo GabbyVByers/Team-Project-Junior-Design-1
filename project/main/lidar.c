@@ -4,6 +4,7 @@
  */
 
 #include "lidar.h"
+#include <stdbool.h>
 #include <stdint.h>
 #include "driver/uart.h"
 
@@ -16,9 +17,9 @@
 #define FRAME_HEADER   0x59
 #define FRAME_SIZE     9   // 0x59 0x59 DistL DistH AmpL AmpH TempL TempH Checksum
 
-static lidar_data_t latest;
+static lidar_data_t latest_reading;
 static uint8_t frame[FRAME_SIZE];
-static int frame_pos;
+static int frame_bytes_received;
 
 static void parse_frame(void);
 static void receive_byte(uint8_t byte);
@@ -50,7 +51,7 @@ lidar_data_t lidar_read(void)
 	while ((count = uart_read_bytes(LIDAR_UART, chunk, sizeof(chunk), 0)) > 0) {
 		for (int i = 0; i < count; i++) { receive_byte(chunk[i]); }
 	}
-	return latest;
+	return latest_reading;
 }
 
 /*
@@ -59,25 +60,31 @@ lidar_data_t lidar_read(void)
 
 static void parse_frame(void)
 {
-	uint8_t sum = 0;
-	for (int i = 0; i < FRAME_SIZE - 1; i++) { sum += frame[i]; }
-	if (sum != frame[FRAME_SIZE - 1]) { return; }
+	uint8_t checksum = 0;
+	for (int i = 0; i < FRAME_SIZE - 1; i++) { checksum += frame[i]; }
 
-	latest.distance_cm = frame[2] | (frame[3] << 8);
-	latest.amplitude   = frame[4] | (frame[5] << 8);
+	bool checksum_matches = checksum == frame[FRAME_SIZE - 1];
+	if (!checksum_matches) { return; }
+
+	latest_reading.distance_cm = frame[2] | (frame[3] << 8);
+	latest_reading.amplitude   = frame[4] | (frame[5] << 8);
 }
 
 static void receive_byte(uint8_t byte)
 {
-	if (frame_pos < 2 && byte != FRAME_HEADER) {
-		frame_pos = 0;
+	bool expecting_header = frame_bytes_received < 2;
+	bool header_is_wrong  = expecting_header && byte != FRAME_HEADER;
+
+	if (header_is_wrong) {
+		frame_bytes_received = 0;
 		return;
 	}
 
-	frame[frame_pos++] = byte;
+	frame[frame_bytes_received++] = byte;
 
-	if (frame_pos == FRAME_SIZE) {
+	bool frame_is_complete = frame_bytes_received == FRAME_SIZE;
+	if (frame_is_complete) {
 		parse_frame();
-		frame_pos = 0;
+		frame_bytes_received = 0;
 	}
 }

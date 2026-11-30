@@ -12,13 +12,15 @@ const GRID   = 0.1;                // grid spacing
 const EXTENT = 5;                  // grid half-width (reads as an infinite plane)
 const TARGET = [0, 0, 0.25];       // point the camera orbits around and looks at
 const PITCH  = 0.36;               // camera elevation above the horizon, radians
-const NEAR   = 0.05;
+const NEAR   = 0.05;               // anything closer to the camera than this isn't drawn
 const CENTER = [0, 0, CUBE / 2];   // cube center; the cube rests on the plane at the origin
 const LIDAR_AXIS = [1, 0, 0];      // device axis the lidar points along (red = x, green = y, blue = z)
+const MIDDLE_MOUSE_BUTTON = 1;
 
 const canvas = document.getElementById("view");
 const ctx = canvas.getContext("2d");
 const status = document.getElementById("status");
+const fileInput = document.getElementById("file");
 
 const add   = (a, b) => a.map((v, i) => v + b[i]);
 const sub   = (a, b) => a.map((v, i) => v - b[i]);
@@ -27,126 +29,134 @@ const dot   = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const unit  = (a) => scale(a, 1 / Math.hypot(...a));
 
-// Rotates v by unit quaternion [w, x, y, z]
-function rotate([w, ...u], v) {
-	const t = scale(cross(u, v), 2);
-	return add(add(v, scale(t, w)), cross(u, t));
+function rotateByQuaternion([w, ...xyz], vector) {
+	const t = scale(cross(xyz, vector), 2);
+	return add(add(vector, scale(t, w)), cross(xyz, t));
 }
 
-// Orbit camera: spins about the vertical axis through TARGET (middle-drag), zooms with the wheel
 let cameraYaw = -0.93, cameraDistance = 2.1;
 let camera, forward, right, up;
 
-function updateCamera() {
+function updateOrbitCamera() {
 	const offset = [Math.cos(PITCH) * Math.cos(cameraYaw), Math.cos(PITCH) * Math.sin(cameraYaw), Math.sin(PITCH)];
 	camera  = add(TARGET, scale(offset, cameraDistance));
 	forward = scale(offset, -1);
 	right   = unit(cross(forward, [0, 0, 1]));
 	up      = cross(right, forward);
 }
-updateCamera();
+updateOrbitCamera();
 
-function toCamera(p) {
-	const d = sub(p, camera);
+function worldToCamera(worldPoint) {
+	const d = sub(worldPoint, camera);
 	return [dot(d, right), dot(d, up), dot(d, forward)];
 }
 
-// Camera space -> canvas pixels
-function project(p) {
-	const f = 1.2 * Math.min(canvas.width, canvas.height);
-	return [canvas.width / 2 + f * p[0] / p[2], canvas.height / 2 - f * p[1] / p[2]];
+function cameraToCanvas([x, y, depth]) {
+	const focalLength = 1.2 * Math.min(canvas.width, canvas.height);
+	return [canvas.width / 2 + focalLength * x / depth, canvas.height / 2 - focalLength * y / depth];
 }
 
-function line(a, b, color, width = 1) {
-	a = toCamera(a);
-	b = toCamera(b);
-	if (a[2] < NEAR && b[2] < NEAR) return;
-	if (a[2] < NEAR) a = add(b, scale(sub(a, b), (b[2] - NEAR) / (b[2] - a[2])));
-	if (b[2] < NEAR) b = add(a, scale(sub(b, a), (a[2] - NEAR) / (a[2] - b[2])));
+function drawLine(worldStart, worldEnd, color, width = 1) {
+	let start = worldToCamera(worldStart);
+	let end   = worldToCamera(worldEnd);
+
+	const startIsTooClose = start[2] < NEAR;
+	const endIsTooClose   = end[2] < NEAR;
+	const lineIsHidden    = startIsTooClose && endIsTooClose;
+
+	if (lineIsHidden) return;
+	if (startIsTooClose) start = add(end, scale(sub(start, end), (end[2] - NEAR) / (end[2] - start[2])));
+	if (endIsTooClose)   end = add(start, scale(sub(end, start), (start[2] - NEAR) / (start[2] - end[2])));
 
 	ctx.strokeStyle = color;
 	ctx.lineWidth = width;
 	ctx.beginPath();
-	ctx.moveTo(...project(a));
-	ctx.lineTo(...project(b));
+	ctx.moveTo(...cameraToCanvas(start));
+	ctx.lineTo(...cameraToCanvas(end));
 	ctx.stroke();
 }
 
-function dot2d(p, color) {
-	const c = toCamera(p);
-	if (c[2] < NEAR) return;
-	const [x, y] = project(c);
+function drawDot(worldPoint, color) {
+	const cameraPoint = worldToCamera(worldPoint);
+	const isTooClose = cameraPoint[2] < NEAR;
+	if (isTooClose) return;
+
+	const [x, y] = cameraToCanvas(cameraPoint);
 	ctx.fillStyle = color;
 	ctx.fillRect(x - 1, y - 1, 2, 2);
 }
 
-function draw() {
+function drawScene() {
 	canvas.width = window.innerWidth;
 	canvas.height = window.innerHeight;
 
 	for (let k = -EXTENT / GRID; k <= EXTENT / GRID; k++) {
-		const i = k * GRID;
-		line([i, -EXTENT, 0], [i, EXTENT, 0], "#ddd");
-		line([-EXTENT, i, 0], [EXTENT, i, 0], "#ddd");
+		const gridOffset = k * GRID;
+		drawLine([gridOffset, -EXTENT, 0], [gridOffset, EXTENT, 0], "#ddd");
+		drawLine([-EXTENT, gridOffset, 0], [EXTENT, gridOffset, 0], "#ddd");
 	}
 
-	for (const p of points) dot2d(p, "#06c");
+	for (const point of points) drawDot(point, "#06c");
 
-	if (hit) line(CENTER, hit, "rgba(0, 102, 204, 0.3)");
+	if (latestHit) drawLine(CENTER, latestHit, "rgba(0, 102, 204, 0.3)");
 
-	const corner = (i) => add(CENTER, rotate(orientation, [i & 1, (i >> 1) & 1, (i >> 2) & 1].map(c => (c - 0.5) * CUBE)));
+	const deviceToWorld = (devicePoint) => add(CENTER, rotateByQuaternion(orientation, devicePoint));
+	const cubeCorner = (i) => deviceToWorld([i & 1, (i >> 1) & 1, (i >> 2) & 1].map(c => (c - 0.5) * CUBE));
 
-	for (let i = 0; i < 8; i++) {
-		for (const bit of [1, 2, 4]) {
-			if (!(i & bit)) line(corner(i), corner(i | bit), "#333", 2);
+	for (let corner = 0; corner < 8; corner++) {
+		for (const axisBit of [1, 2, 4]) {
+			const edgeStartsHere = !(corner & axisBit);
+			if (edgeStartsHere) drawLine(cubeCorner(corner), cubeCorner(corner | axisBit), "#333", 2);
 		}
 	}
 
-	line(CENTER, add(CENTER, rotate(orientation, [AXIS, 0, 0])), "red", 2);
-	line(CENTER, add(CENTER, rotate(orientation, [0, AXIS, 0])), "green", 2);
-	line(CENTER, add(CENTER, rotate(orientation, [0, 0, AXIS])), "blue", 2);
+	drawLine(CENTER, deviceToWorld([AXIS, 0, 0]), "red", 2);
+	drawLine(CENTER, deviceToWorld([0, AXIS, 0]), "green", 2);
+	drawLine(CENTER, deviceToWorld([0, 0, AXIS]), "blue", 2);
 }
 
-// Lidar hits accumulate for as long as the page stays connected (kept in memory only)
 let points = [];
 let orientation = [1, 0, 0, 0];
-let hit = null;  // latest lidar hit, or null if there's no reading
-draw();
-window.onresize = draw;
+let latestHit = null;
+drawScene();
+window.onresize = drawScene;
 
-// Middle-drag left/right spins the view about the vertical axis; the wheel zooms
-let spinning = false;
-canvas.addEventListener("mousedown", (e) => {
-	if (e.button === 1) {
-		spinning = true;
-		e.preventDefault();  // stop the browser's middle-click autoscroll
+let isSpinningCamera = false;
+canvas.addEventListener("mousedown", (event) => {
+	const isMiddleButton = event.button === MIDDLE_MOUSE_BUTTON;
+	if (isMiddleButton) {
+		isSpinningCamera = true;
+		preventMiddleClickAutoscroll(event);
 	}
 });
-window.addEventListener("mouseup", (e) => { if (e.button === 1) spinning = false; });
-window.addEventListener("mousemove", (e) => {
-	if (!spinning) return;
-	cameraYaw -= e.movementX * 0.01;
-	updateCamera();
-	draw();
+window.addEventListener("mouseup", (event) => {
+	const isMiddleButton = event.button === MIDDLE_MOUSE_BUTTON;
+	if (isMiddleButton) isSpinningCamera = false;
 });
-canvas.addEventListener("wheel", (e) => {
-	e.preventDefault();
-	cameraDistance = Math.min(Math.max(cameraDistance * Math.exp(e.deltaY * 0.001), 0.3), 20);
-	updateCamera();
-	draw();
+window.addEventListener("mousemove", (event) => {
+	if (!isSpinningCamera) return;
+	cameraYaw -= event.movementX * 0.01;
+	updateOrbitCamera();
+	drawScene();
+});
+canvas.addEventListener("wheel", (event) => {
+	event.preventDefault();
+	cameraDistance = Math.min(Math.max(cameraDistance * Math.exp(event.deltaY * 0.001), 0.3), 20);
+	updateOrbitCamera();
+	drawScene();
 }, { passive: false });
 
-// Point clouds are saved as plain CSV: one "x,y,z" line per dot, in meters, with no header
-async function savePoints() {
-	const blob = new Blob(points.map(p => p.map(n => n.toFixed(4)).join(",") + "\n"), { type: "text/csv" });
+function preventMiddleClickAutoscroll(event) {
+	event.preventDefault();
+}
 
-	// Browsers that can't ask where to save (e.g. Firefox) download the file instead
-	if (!window.showSaveFilePicker) {
-		const link = document.createElement("a");
-		link.href = URL.createObjectURL(blob);
-		link.download = "points.csv";
-		link.click();
-		setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+async function savePointsAsCsv() {
+	const csvLines = points.map(point => point.map(n => n.toFixed(4)).join(",") + "\n");
+	const csvBlob = new Blob(csvLines, { type: "text/csv" });
+
+	const canAskWhereToSave = Boolean(window.showSaveFilePicker);
+	if (!canAskWhereToSave) {
+		downloadWithoutAsking(csvBlob);
 		return;
 	}
 
@@ -156,60 +166,82 @@ async function savePoints() {
 			types: [{ description: "CSV file", accept: { "text/csv": [".csv"] } }],
 		});
 		const writer = await file.createWritable();
-		await writer.write(blob);
+		await writer.write(csvBlob);
 		await writer.close();
-	} catch (e) {
-		if (e.name !== "AbortError") alert(`Couldn't save the file: ${e.message}`);  // AbortError = canceled
+	} catch (error) {
+		const userCanceled = error.name === "AbortError";
+		if (!userCanceled) alert(`Couldn't save the file: ${error.message}`);
 	}
 }
 
-// Replaces the current dots, but only once the whole file has been read and checked
-async function loadPoints(file) {
+function downloadWithoutAsking(csvBlob) {
+	const link = document.createElement("a");
+	link.href = URL.createObjectURL(csvBlob);
+	link.download = "points.csv";
+	link.click();
+	setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+async function replacePointsFromCsv(file) {
 	try {
-		const lines = (await file.text()).split(/\r?\n/).filter(line => line.trim() !== "");
-		points = lines.map((line, i) => {
-			const cells = line.split(",");
-			const point = cells.map(Number);
-			if (point.length !== 3 || cells.some(c => c.trim() === "") || !point.every(Number.isFinite)) {
-				throw new Error(`"${line.slice(0, 40)}" (point ${i + 1}) isn't in x,y,z format`);
-			}
-			return point;
-		});
-		draw();
-	} catch (e) {
-		alert(`Couldn't load the file: ${e.message}`);
+		const csvText = await file.text();
+		const csvLines = csvText.split(/\r?\n/).filter(line => line.trim() !== "");
+		const loadedPoints = csvLines.map(parseCsvPoint);
+		points = loadedPoints;
+		drawScene();
+	} catch (error) {
+		alert(`Couldn't load the file: ${error.message}`);
 	}
 }
 
-const fileInput = document.getElementById("file");
-document.getElementById("save").onclick = savePoints;
+function parseCsvPoint(line, lineIndex) {
+	const cells = line.split(",");
+	const point = cells.map(Number);
+
+	const hasThreeCells = cells.length === 3;
+	const hasEmptyCell  = cells.some(cell => cell.trim() === "");
+	const isAllNumbers  = point.every(Number.isFinite);
+	const isValidPoint  = hasThreeCells && !hasEmptyCell && isAllNumbers;
+
+	if (!isValidPoint) {
+		throw new Error(`"${line.slice(0, 40)}" (point ${lineIndex + 1}) isn't in x,y,z format`);
+	}
+	return point;
+}
+
+function allowChoosingSameFileAgain() {
+	fileInput.value = "";
+}
+
+document.getElementById("save").onclick = savePointsAsCsv;
 document.getElementById("load").onclick = () => {
-	fileInput.value = "";  // so choosing the same file again still counts as a change
+	allowChoosingSameFileAgain();
 	fileInput.click();
 };
-fileInput.onchange = () => { if (fileInput.files.length > 0) loadPoints(fileInput.files[0]); };
+fileInput.onchange = () => {
+	const fileWasChosen = fileInput.files.length > 0;
+	if (fileWasChosen) replacePointsFromCsv(fileInput.files[0]);
+};
 
 const ws = new WebSocket(`ws://${ESP32_IP}/ws`);
-let connected = false;
+let deviceWasConnected = false;
 ws.onopen    = () => {
-	connected = true;
+	deviceWasConnected = true;
 	status.textContent = "Connected";
 };
 ws.onclose   = () => {
 	status.textContent = "Disconnected - refresh to retry";
-	if (connected) points = [];  // if it never connected, keep any dots loaded from a file
-	draw();
+	if (deviceWasConnected) points = [];
+	drawScene();
 };
-ws.onmessage = (e) => {
-	const v = e.data.split(" ").map(Number);  // qw qx qy qz d (d = 0: no reading)
-	const distance = v[4];
-	orientation = v.slice(0, 4);
+ws.onmessage = (event) => {
+	const [qw, qx, qy, qz, distance] = event.data.split(" ").map(Number);
+	orientation = [qw, qx, qy, qz];
 
-	hit = null;
-	if (distance > 0) {
-		hit = add(CENTER, rotate(orientation, scale(LIDAR_AXIS, distance)));
-		points.push(hit);
-	}
+	const hasLidarReading = distance > 0;
+	const lidarOffset = rotateByQuaternion(orientation, scale(LIDAR_AXIS, distance));
+	latestHit = hasLidarReading ? add(CENTER, lidarOffset) : null;
+	if (hasLidarReading) points.push(latestHit);
 
-	draw();
+	drawScene();
 };

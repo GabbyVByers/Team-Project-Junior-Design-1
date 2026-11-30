@@ -6,7 +6,7 @@
 #ifndef WEB_HEADER_GUARD
 #define WEB_HEADER_GUARD
 
-void web_init(void);                     // connects to WiFi and serves a WebSocket at /ws
-void web_broadcast(const char *text);    // sends text to every connected WebSocket client
+void web_init(void);
+void web_broadcast_text(const char *text);
 
 #endif /* WEB_HEADER_GUARD */
