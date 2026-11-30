@@ -19,6 +19,44 @@
 
 static httpd_handle_t server;
 
+static void      on_network_event(void *arg, esp_event_base_t base, int32_t id, void *data);
+static void      wifi_init(void);
+static esp_err_t ws_handler(httpd_req_t *req);
+static void      send_to_clients(void *text);
+
+/*
+ *   Public API
+ */
+
+void web_init(void)
+{
+	wifi_init();
+
+	httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+	cfg.max_open_sockets = MAX_CLIENTS;
+	ESP_ERROR_CHECK(httpd_start(&server, &cfg));
+
+	httpd_uri_t ws_uri = {
+		.uri          = "/ws",
+		.method       = HTTP_GET,
+		.handler      = ws_handler,
+		.is_websocket = true,
+	};
+	ESP_ERROR_CHECK(httpd_register_uri_handler(server, &ws_uri));
+}
+
+void web_broadcast(const char *text)
+{
+	char *copy = strdup(text);
+	if (copy != NULL && httpd_queue_work(server, send_to_clients, copy) != ESP_OK) {
+		free(copy);
+	}
+}
+
+/*
+ *   Internal Methods
+ */
+
 static void on_network_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
 	if (base == WIFI_EVENT && (id == WIFI_EVENT_STA_START || id == WIFI_EVENT_STA_DISCONNECTED)) {
@@ -84,29 +122,4 @@ static void send_to_clients(void *text)
 	}
 
 	free(text);
-}
-
-void web_init(void)
-{
-	wifi_init();
-
-	httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-	cfg.max_open_sockets = MAX_CLIENTS;
-	ESP_ERROR_CHECK(httpd_start(&server, &cfg));
-
-	httpd_uri_t ws_uri = {
-		.uri          = "/ws",
-		.method       = HTTP_GET,
-		.handler      = ws_handler,
-		.is_websocket = true,
-	};
-	ESP_ERROR_CHECK(httpd_register_uri_handler(server, &ws_uri));
-}
-
-void web_broadcast(const char *text)
-{
-	char *copy = strdup(text);
-	if (copy != NULL && httpd_queue_work(server, send_to_clients, copy) != ESP_OK) {
-		free(copy);
-	}
 }

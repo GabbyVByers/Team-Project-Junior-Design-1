@@ -42,28 +42,21 @@ void app_main(void)
 	show_ready(true);
 
 	for (int n = 1; ; n++) {
-		imu_pose_t pose = imu_update();
-
-		// Real position is temporarily disabled due to significant drift.
-		// For now, we'll assume position is always at the origin.
-		//vec3_t p = pose.position;
-		vec3_t p = (vec3_t){ 0.0f, 0.0f, 0.0f };
-		quat_t q = pose.orientation;
+		quat_t q = imu_read();
 
 		lidar_data_t lidar = lidar_read();
 		bool lidar_valid = lidar.distance_cm > 0 && lidar.amplitude >= LIDAR_MIN_AMPLITUDE && lidar.amplitude != LIDAR_BAD_AMPLITUDE;
 		float distance = lidar_valid ? lidar.distance_cm / 100.0f : 0;  // m; 0 = no valid reading
 
 		if (n % SEND_EVERY == 0) {
-			// "px py pz qw qx qy qz d", parsed by web/script.js
+			// "px py pz qw qx qy qz d", parsed by web/script.js. Position isn't tracked, so it's always 0.
 			char text[112];
-			snprintf(text, sizeof(text), "%.4f %.4f %.4f %.4f %.4f %.4f %.4f %.2f", p.x, p.y, p.z, q.w, q.x, q.y, q.z, distance);
+			snprintf(text, sizeof(text), "0 0 0 %.4f %.4f %.4f %.4f %.2f", q.w, q.x, q.y, q.z, distance);
 			web_broadcast(text);
 		}
 
 		if (n % PRINT_EVERY == 0) {
-			printf("Pos: x=%.3f y=%.3f z=%.3f m | Quat: w=%.4f x=%.4f y=%.4f z=%.4f | Dist: %.2f m\n",
-				p.x, p.y, p.z, q.w, q.x, q.y, q.z, distance);
+			printf("Quat: w=%.4f x=%.4f y=%.4f z=%.4f | Dist: %.2f m\n", q.w, q.x, q.y, q.z, distance);
 		}
 	}
 }

@@ -20,31 +20,12 @@ static lidar_data_t latest;
 static uint8_t frame[FRAME_SIZE];
 static int frame_pos;
 
-static void parse_frame(void)
-{
-	uint8_t sum = 0;
-	for (int i = 0; i < FRAME_SIZE - 1; i++) { sum += frame[i]; }
-	if (sum != frame[FRAME_SIZE - 1]) { return; }
+static void parse_frame(void);
+static void receive_byte(uint8_t byte);
 
-	latest.distance_cm = frame[2] | (frame[3] << 8);
-	latest.amplitude   = frame[4] | (frame[5] << 8);
-	latest.temp_c      = (frame[6] | (frame[7] << 8)) / 8.0f - 256.0f;
-}
-
-static void receive_byte(uint8_t byte)
-{
-	if (frame_pos < 2 && byte != FRAME_HEADER) {
-		frame_pos = 0;
-		return;
-	}
-
-	frame[frame_pos++] = byte;
-
-	if (frame_pos == FRAME_SIZE) {
-		parse_frame();
-		frame_pos = 0;
-	}
-}
+/*
+ *   Public API
+ */
 
 void lidar_init(void)
 {
@@ -70,4 +51,34 @@ lidar_data_t lidar_read(void)
 		for (int i = 0; i < count; i++) { receive_byte(chunk[i]); }
 	}
 	return latest;
+}
+
+/*
+ *   Internal Methods
+ */
+
+static void parse_frame(void)
+{
+	uint8_t sum = 0;
+	for (int i = 0; i < FRAME_SIZE - 1; i++) { sum += frame[i]; }
+	if (sum != frame[FRAME_SIZE - 1]) { return; }
+
+	latest.distance_cm = frame[2] | (frame[3] << 8);
+	latest.amplitude   = frame[4] | (frame[5] << 8);
+	latest.temp_c      = (frame[6] | (frame[7] << 8)) / 8.0f - 256.0f;
+}
+
+static void receive_byte(uint8_t byte)
+{
+	if (frame_pos < 2 && byte != FRAME_HEADER) {
+		frame_pos = 0;
+		return;
+	}
+
+	frame[frame_pos++] = byte;
+
+	if (frame_pos == FRAME_SIZE) {
+		parse_frame();
+		frame_pos = 0;
+	}
 }
