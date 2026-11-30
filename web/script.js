@@ -13,6 +13,7 @@ const EXTENT = 5;                  // grid half-width (reads as an infinite plan
 const TARGET = [0, 0, 0.25];       // point the camera orbits around and looks at
 const PITCH  = 0.36;               // camera elevation above the horizon, radians
 const NEAR   = 0.05;
+const CENTER = [0, 0, CUBE / 2];   // cube center; the cube rests on the plane at the origin
 const LIDAR_AXIS = [1, 0, 0];      // device axis the lidar points along (red = x, green = y, blue = z)
 
 const canvas = document.getElementById("view");
@@ -79,10 +80,7 @@ function dot2d(p, color) {
 	ctx.fillRect(x - 1, y - 1, 2, 2);
 }
 
-// The tracked point is the cube's center, which rests half a cube above the plane
-const cubeCenter = (position) => add(position, [0, 0, CUBE / 2]);
-
-function draw(position, orientation, hit) {
+function draw() {
 	canvas.width = window.innerWidth;
 	canvas.height = window.innerHeight;
 
@@ -94,10 +92,9 @@ function draw(position, orientation, hit) {
 
 	for (const p of points) dot2d(p, "#06c");
 
-	const center = cubeCenter(position);
-	if (hit) line(center, hit, "rgba(0, 102, 204, 0.3)");
+	if (hit) line(CENTER, hit, "rgba(0, 102, 204, 0.3)");
 
-	const corner = (i) => add(center, rotate(orientation, [i & 1, (i >> 1) & 1, (i >> 2) & 1].map(c => (c - 0.5) * CUBE)));
+	const corner = (i) => add(CENTER, rotate(orientation, [i & 1, (i >> 1) & 1, (i >> 2) & 1].map(c => (c - 0.5) * CUBE)));
 
 	for (let i = 0; i < 8; i++) {
 		for (const bit of [1, 2, 4]) {
@@ -105,16 +102,17 @@ function draw(position, orientation, hit) {
 		}
 	}
 
-	line(center, add(center, rotate(orientation, [AXIS, 0, 0])), "red", 2);
-	line(center, add(center, rotate(orientation, [0, AXIS, 0])), "green", 2);
-	line(center, add(center, rotate(orientation, [0, 0, AXIS])), "blue", 2);
+	line(CENTER, add(CENTER, rotate(orientation, [AXIS, 0, 0])), "red", 2);
+	line(CENTER, add(CENTER, rotate(orientation, [0, AXIS, 0])), "green", 2);
+	line(CENTER, add(CENTER, rotate(orientation, [0, 0, AXIS])), "blue", 2);
 }
 
 // Lidar hits accumulate for as long as the page stays connected (kept in memory only)
 let points = [];
-let pose = [[0, 0, 0], [1, 0, 0, 0], null];
-draw(...pose);
-window.onresize = () => draw(...pose);
+let orientation = [1, 0, 0, 0];
+let hit = null;  // latest lidar hit, or null if there's no reading
+draw();
+window.onresize = draw;
 
 // Middle-drag left/right spins the view about the vertical axis; the wheel zooms
 let spinning = false;
@@ -129,13 +127,13 @@ window.addEventListener("mousemove", (e) => {
 	if (!spinning) return;
 	cameraYaw -= e.movementX * 0.01;
 	updateCamera();
-	draw(...pose);
+	draw();
 });
 canvas.addEventListener("wheel", (e) => {
 	e.preventDefault();
 	cameraDistance = Math.min(Math.max(cameraDistance * Math.exp(e.deltaY * 0.001), 0.3), 20);
 	updateCamera();
-	draw(...pose);
+	draw();
 }, { passive: false });
 
 const ws = new WebSocket(`ws://${ESP32_IP}/ws`);
@@ -143,18 +141,18 @@ ws.onopen    = () => status.textContent = "Connected";
 ws.onclose   = () => {
 	status.textContent = "Disconnected - refresh to retry";
 	points = [];
-	draw(...pose);
+	draw();
 };
 ws.onmessage = (e) => {
-	const v = e.data.split(" ").map(Number);  // px py pz qw qx qy qz d (d = 0: no reading)
-	const position = v.slice(0, 3), orientation = v.slice(3, 7), distance = v[7];
+	const v = e.data.split(" ").map(Number);  // qw qx qy qz d (d = 0: no reading)
+	const distance = v[4];
+	orientation = v.slice(0, 4);
 
-	let hit = null;
+	hit = null;
 	if (distance > 0) {
-		hit = add(cubeCenter(position), rotate(orientation, scale(LIDAR_AXIS, distance)));
+		hit = add(CENTER, rotate(orientation, scale(LIDAR_AXIS, distance)));
 		points.push(hit);
 	}
 
-	pose = [position, orientation, hit];
-	draw(...pose);
+	draw();
 };

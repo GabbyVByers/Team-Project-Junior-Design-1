@@ -49,9 +49,9 @@ void app_main(void)
 		float distance = lidar_valid ? lidar.distance_cm / 100.0f : 0;  // m; 0 = no valid reading
 
 		if (n % SEND_EVERY == 0) {
-			// "px py pz qw qx qy qz d", parsed by web/script.js. Position isn't tracked, so it's always 0.
-			char text[112];
-			snprintf(text, sizeof(text), "0 0 0 %.4f %.4f %.4f %.4f %.2f", q.w, q.x, q.y, q.z, distance);
+			// "qw qx qy qz d", parsed by web/script.js
+			char text[64];
+			snprintf(text, sizeof(text), "%.4f %.4f %.4f %.4f %.2f", q.w, q.x, q.y, q.z, distance);
 			web_broadcast(text);
 		}
 

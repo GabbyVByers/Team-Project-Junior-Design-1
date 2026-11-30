@@ -53,7 +53,7 @@ static quat_t heading_inverse = { 1, 0, 0, 0 };  // turns the world frame into t
 
 static quat_t quat_multiply(quat_t a, quat_t b);
 static bool   packet_pending(void);
-static float  read_fixed_point(const uint8_t *bytes, int fraction_bits);
+static float  read_q14(const uint8_t *bytes);
 static void   parse_reports(const uint8_t *data, int length);
 static void   receive_packet(void);
 static void   receive_or_wait(void);
@@ -132,10 +132,11 @@ static bool packet_pending(void)
 	return gpio_get_level(PIN_INT) == 0;
 }
 
-static float read_fixed_point(const uint8_t *bytes, int fraction_bits)
+// Q14: signed 16-bit fixed point with 14 fraction bits
+static float read_q14(const uint8_t *bytes)
 {
 	int16_t raw = (int16_t)(bytes[0] | (bytes[1] << 8));
-	return (float)raw / (float)(1 << fraction_bits);
+	return raw / 16384.0f;
 }
 
 static void parse_reports(const uint8_t *data, int length)
@@ -152,10 +153,10 @@ static void parse_reports(const uint8_t *data, int length)
 		case REPORT_GAME_ROTATION:
 			if (i + SIZE_GAME_ROTATION > length) { return; }
 			orientation = (quat_t){
-				.x = read_fixed_point(&report[4],  14),
-				.y = read_fixed_point(&report[6],  14),
-				.z = read_fixed_point(&report[8],  14),
-				.w = read_fixed_point(&report[10], 14),
+				.x = read_q14(&report[4]),
+				.y = read_q14(&report[6]),
+				.z = read_q14(&report[8]),
+				.w = read_q14(&report[10]),
 			};
 			orientation_updated = true;
 			i += SIZE_GAME_ROTATION;

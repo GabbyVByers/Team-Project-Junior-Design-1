@@ -9,7 +9,6 @@
 typedef struct {
 	int distance_cm;
 	int amplitude;
-	float temp_c;
 } lidar_data_t;
 
 void lidar_init(void);

@@ -65,7 +65,6 @@ static void parse_frame(void)
 
 	latest.distance_cm = frame[2] | (frame[3] << 8);
 	latest.amplitude   = frame[4] | (frame[5] << 8);
-	latest.temp_c      = (frame[6] | (frame[7] << 8)) / 8.0f - 256.0f;
 }
 
 static void receive_byte(uint8_t byte)
