@@ -12,6 +12,7 @@
 
 #define PIN_LED_CALIBRATING GPIO_NUM_4
 #define PIN_LED_READY       GPIO_NUM_2
+#define PIN_BUTTON_SCAN     GPIO_NUM_32  // external pull-up; reads 0 while pressed
 
 #define SEND_EVERY  4   // samples (25 Hz at the IMU's 100 Hz)
 #define PRINT_EVERY 10  // samples (10 Hz)
@@ -34,6 +35,12 @@ void app_main(void)
 	gpio_config(&led_cfg);
 	show_ready(false);
 
+	gpio_config_t button_cfg = {
+		.pin_bit_mask = 1ULL << PIN_BUTTON_SCAN,
+		.mode = GPIO_MODE_INPUT,
+	};
+	gpio_config(&button_cfg);
+
 	web_init();
 	lidar_init();
 	imu_init();
@@ -44,9 +51,11 @@ void app_main(void)
 	for (int n = 1; ; n++) {
 		quat_t q = imu_read();
 
+		// Only scan while the button is held, but always read the lidar so old readings can't build up
+		bool scanning = gpio_get_level(PIN_BUTTON_SCAN) == 0;
 		lidar_data_t lidar = lidar_read();
 		bool lidar_valid = lidar.distance_cm > 0 && lidar.amplitude >= LIDAR_MIN_AMPLITUDE && lidar.amplitude != LIDAR_BAD_AMPLITUDE;
-		float distance = lidar_valid ? lidar.distance_cm / 100.0f : 0;  // m; 0 = no valid reading
+		float distance = (scanning && lidar_valid) ? lidar.distance_cm / 100.0f : 0;  // m; 0 = not scanning or no valid reading
 
 		if (n % SEND_EVERY == 0) {
 			// "qw qx qy qz d", parsed by web/script.js
