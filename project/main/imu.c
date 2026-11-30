@@ -6,7 +6,6 @@
 #include "imu.h"
 #include <stdbool.h>
 #include <stdint.h>
-#include <string.h>
 #include <math.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -33,14 +32,8 @@
 #define CHANNEL_CONTROL    2
 #define CHANNEL_REPORTS    3
 
-#define REPORT_COMMAND_RESPONSE 0xF1
-#define REPORT_COMMAND_REQUEST  0xF2
-#define CMD_SET_FEATURE         0xFD
-#define COMMAND_SAVE_DCD        0x06
-#define COMMAND_ME_CALIBRATION  0x07
-#define EXEC_RESET_DONE         0x01
-
-#define COMMAND_TIMEOUT_MS 1000
+#define CMD_SET_FEATURE    0xFD
+#define EXEC_RESET_DONE    0x01
 
 #define REPORT_ACCELEROMETER    0x01
 #define REPORT_GAME_ROTATION    0x08
@@ -63,11 +56,16 @@
 #define JITTER_SMOOTHING      0.1f   // per-sample weight of the short-term average
 #define GRAVITY_TRACKING_RATE 0.02f  // per-sample weight for re-measuring gravity while stationary
 
+typedef struct {
+	quat_t orientation;  // device -> world (game rotation vector: gravity-aligned, no magnetometer),
+	                     // interpolated to the moment the acceleration was measured
+	vec3_t accel;        // calibrated accelerometer (gravity included), device frame, m/s^2
+	float angular_rate;  // rad/s, from the change in orientation since the previous sample
+	float dt;            // seconds since the previous sample, from the hub's timestamps
+} imu_sample_t;
+
 static i2c_master_dev_handle_t device;
-static uint8_t control_sequence;  // SHTP sequence number for packets we send on the control channel
 static bool reset_done;
-static int command_response = -1;  // command ID of the last command response received
-static uint8_t command_status;
 static volatile int64_t interrupt_time_us;  // when the hub last raised INT
 
 // The two most recent orientations, and accel readings waiting for an orientation newer than them
@@ -283,9 +281,6 @@ static void receive_packet(void)
 
 	if (channel == CHANNEL_REPORTS) {
 		parse_reports(payload, payload_length, packet_interrupt_us);
-	} else if (channel == CHANNEL_CONTROL && payload_length >= 6 && payload[0] == REPORT_COMMAND_RESPONSE) {
-		command_response = payload[2] & 0x7F;
-		command_status = payload[5];  // R0
 	} else if (channel == CHANNEL_EXECUTABLE && payload[0] == EXEC_RESET_DONE) {
 		reset_done = true;
 	}
@@ -300,48 +295,24 @@ static void receive_or_wait(void)
 	}
 }
 
-static void send_control(const uint8_t *payload, int length)
-{
-	uint8_t packet[SHTP_HEADER_SIZE + 17] = { 0 };
-	packet[0] = SHTP_HEADER_SIZE + length;
-	packet[2] = CHANNEL_CONTROL;
-	packet[3] = control_sequence++;
-	memcpy(&packet[SHTP_HEADER_SIZE], payload, length);
-
-	i2c_master_transmit(device, packet, SHTP_HEADER_SIZE + length, I2C_TIMEOUT_MS);
-}
-
 static void enable_report(uint8_t report_id, uint32_t interval_us)
 {
-	uint8_t cmd[17] = { CMD_SET_FEATURE, report_id };
+	static uint8_t sequence = 0;
+	uint8_t packet[SHTP_HEADER_SIZE + 17] = { 0 };
+
+	packet[0] = sizeof(packet);
+	packet[2] = CHANNEL_CONTROL;
+	packet[3] = sequence++;
+
+	uint8_t *cmd = &packet[SHTP_HEADER_SIZE];
+	cmd[0] = CMD_SET_FEATURE;
+	cmd[1] = report_id;
 	cmd[5] = interval_us & 0xFF;
 	cmd[6] = (interval_us >> 8) & 0xFF;
 	cmd[7] = (interval_us >> 16) & 0xFF;
 	cmd[8] = (interval_us >> 24) & 0xFF;
-	send_control(cmd, sizeof(cmd));
-}
 
-// Sends an SH-2 command request (P0-P8 in params) and waits for its response; returns R0 (status)
-// or -1 on timeout. Sensor reports that arrive meanwhile are still queued as usual.
-static int run_command(uint8_t command, const uint8_t params[9])
-{
-	static uint8_t command_sequence;
-	uint8_t request[12] = { REPORT_COMMAND_REQUEST, command_sequence++, command };
-	memcpy(&request[3], params, 9);
-
-	command_response = -1;
-	send_control(request, sizeof(request));
-
-	for (int waited = 0; command_response != command; ) {
-		if (waited >= pdMS_TO_TICKS(COMMAND_TIMEOUT_MS)) { return -1; }
-		if (packet_pending()) {
-			receive_packet();
-		} else {
-			vTaskDelay(1);
-			waited++;
-		}
-	}
-	return command_status;
+	i2c_master_transmit(device, packet, sizeof(packet), I2C_TIMEOUT_MS);
 }
 
 static void setup_gpio(void)
@@ -403,7 +374,7 @@ void imu_init(void)
 	enable_report(REPORT_ACCELEROMETER, REPORT_INTERVAL_US);
 }
 
-imu_sample_t imu_next_sample(void)
+static imu_sample_t next_sample(void)
 {
 	while (queue_count == 0) {
 		receive_or_wait();
@@ -418,7 +389,7 @@ imu_sample_t imu_next_sample(void)
 void imu_calibrate(void)
 {
 	for (float t = 0; t < SETTLE_TIME_S; ) {
-		t += imu_next_sample().dt;
+		t += next_sample().dt;
 	}
 
 	// Average orientation and the accelerometer reading in the world frame (gravity plus bias) at rest
@@ -427,7 +398,7 @@ void imu_calibrate(void)
 	int count = 0;
 
 	for (float t = 0; t < CALIBRATION_TIME_S; count++) {
-		imu_sample_t sample = imu_next_sample();
+		imu_sample_t sample = next_sample();
 		t += sample.dt;
 		accel_average = sample.accel;
 
@@ -453,7 +424,7 @@ void imu_calibrate(void)
 
 imu_pose_t imu_update(void)
 {
-	imu_sample_t sample = imu_next_sample();
+	imu_sample_t sample = next_sample();
 	float dt = sample.dt;
 	if (dt <= 0) { return pose; }
 
@@ -484,17 +455,4 @@ imu_pose_t imu_update(void)
 	}
 
 	return pose;
-}
-
-void imu_enable_dynamic_calibration(bool accel, bool gyro, bool mag)
-{
-	// P3 = 0: Configure ME Calibration subcommand
-	uint8_t params[9] = { accel, gyro, mag, 0 };
-	run_command(COMMAND_ME_CALIBRATION, params);
-}
-
-bool imu_save_calibration(void)
-{
-	uint8_t params[9] = { 0 };
-	return run_command(COMMAND_SAVE_DCD, params) == 0;
 }
