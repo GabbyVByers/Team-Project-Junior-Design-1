@@ -34,7 +34,7 @@ async function findImage(number) {
 function addStub(number) {
 	const stub = document.createElement("div");
 	stub.className = "stub";
-	stub.textContent = `Photo coming soon: drop it in showcase/images/ as ${number}.jpg`;
+	stub.textContent = `Photo coming soon: drop it in docs/images/ as ${number}.jpg`;
 	gallery.appendChild(stub);
 }
 
