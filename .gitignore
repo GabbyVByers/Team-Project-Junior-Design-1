@@ -9,3 +9,5 @@ managed_components/
 
 # WiFi credentials
 project/main/secrets.h
+
+documents/

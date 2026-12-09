@@ -1,0 +1,71 @@
+
+/*
+ *   Source [style.css]
+ */
+
+body {
+	margin: 0;
+	font-family: sans-serif;
+	line-height: 1.6;
+	color: #222;
+	background: #f6f6f4;
+}
+
+main {
+	max-width: 860px;
+	margin: 0 auto;
+	padding: 8px 20px 48px;
+}
+
+h2 {
+	border-bottom: 2px solid #ddd;
+	padding-bottom: 4px;
+}
+
+#gallery {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+	gap: 12px;
+}
+
+#gallery img,
+#gallery .stub {
+	width: 100%;
+	aspect-ratio: 4 / 3;
+	border-radius: 6px;
+}
+
+#gallery img {
+	object-fit: cover;
+	cursor: zoom-in;
+	background: #ddd;
+}
+
+#gallery .stub {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	box-sizing: border-box;
+	padding: 12px;
+	border: 2px dashed #aaa;
+	color: #888;
+	text-align: center;
+	font-size: 14px;
+}
+
+#lightbox {
+	position: fixed;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	background: rgba(0, 0, 0, 0.85);
+	cursor: zoom-out;
+}
+
+#lightbox[hidden] { display: none; }
+
+#lightbox img {
+	max-width: 92vw;
+	max-height: 92vh;
+}
