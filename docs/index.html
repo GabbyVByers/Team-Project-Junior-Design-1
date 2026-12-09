@@ -25,17 +25,25 @@
 		<section>
 			<h2>About the Project</h2>
 			<p>
-				The Handheld LiDAR Mapper is a little battery-powered gadget that lets you sketch out a room in 3D just by standing in one spot, pointing it around, and holding down a button.
-				It's meant for hobbyists and DIY folks who want a quick 3D outline of a space, like for checking clearances or grabbing point data to play with, without buying a pricey scanning LiDAR.
+				The Handheld LiDAR Mapper is a small 9-volt-battery-powered gadget that allows a user to sketch out a room in 3D just by standing in one spot,
+        pointing it around, and holding down a button. It's meant for hobbyists and DIY folks who want a quick 3D outline of a space,
+        like for checking clearances or grabbing point data to play with, without buying a pricey scanning LiDAR.
 			</p>
 			<p>
-				Under the hood, an ESP32 microcontroller reads distances from a Benewake TF-Luna LiDAR sensor and reads orientation from a BNO08x IMU, which conveniently hands us a ready-made quaternion.
-				The ESP32 streams those readings over WiFi through a WebSocket to a plain HTML and JavaScript web page, which turns every measurement into a dot in a live 3D point cloud that you can spin around and zoom into.
+				The ESP32 microcontrollers firmware reads distances from a Benewake TF-Luna LiDAR sensor and reads orientation data from a BNO08x IMU,
+        which conveniently hands us a ready-made quaternion. The ESP32 streams those readings over WiFi through a WebSocket to a plain HTML and JavaScript web page,
+        which turns every measurement into a dot in a live 3D point cloud that you can spin around and zoom into.
 			</p>
 			<p>
-				We're pretty proud that the whole thing runs wirelessly on a 9 V battery, draws the map in real time, and lets you save a scan to a CSV file and load it back later.
-				Our biggest headache was position drift: we originally wanted the device to track where it was moving, but the IMU's errors piled up so fast that we locked the device to one spot and reworked our requirements.
-				Next time around, we'd love to try an ultra-wideband module for real position tracking, solder the circuit onto a proper board, give it a 3D-printed case that's comfier to hold, and add a way to type in WiFi credentials instead of hard-coding them.
+				Our team is quite proud of the final device.
+        The device runs wirelessly on a single 9 V battery, draws the map in real time,
+        and lets you save a scan to a CSV file and load it back later.
+        The biggest challenge that our team faced was significant position drift.
+        We originally wanted the device to track where it was moving,
+        but the IMU's errors piled up so fast that we locked the device to one spot and reworked our requirements.
+        Next time around, we'd love to try an ultra-wideband module for real position tracking,
+        solder the circuit onto a proper board, give it a 3D-printed case that's comfier to hold,
+        and add a way to type in WiFi credentials instead of hard-coding them.
 			</p>
 		</section>
 
